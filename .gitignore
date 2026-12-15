@@ -1,0 +1,26 @@
+# Sniper runtime state
+sniper-state/
+*.lock
+status.json
+status.json.tmp
+started_at
+attempts
+sniper.log
+
+# Local / editor
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.DS_Store
+*.swp
+*~
+
+# Secrets / env
+.env
+.env.*
+!.env.example
+*.pem
+id_rsa*
