@@ -1,43 +1,52 @@
-High level note: This is my agent's implementation of how I sniped for Hetzner cax 41 chip.
-
 # Hetzner Cloud server sniper
 
-A single-file, **stdlib-only** Python script that polls the [Hetzner Cloud API](https://docs.hetzner.cloud/) for server-type availability and creates **exactly one** server when stock returns.
+**hetzner-sniper** is a single-file Python script that watches for a sold-out Hetzner Cloud server type, such as `CAX41` or `CX53`, and creates **exactly one** server as soon as that type can be ordered again. It uses only the Python standard library and talks to the official [Hetzner Cloud API](https://docs.hetzner.cloud/).
 
-It was originally used to buy a sold-out `CAX41` the moment capacity reappeared (one purchase after hundreds of polls). This public version is configured through environment variables and CLI flags so nothing personal or secret is hardcoded.
+It was first used to buy a sold-out `CAX41` when capacity came back (one purchase after hundreds of polls).
+
+> [!WARNING]
+> **This tool creates a real, billable server.** When it finds stock, it orders the server on your Hetzner account without asking again, and Hetzner starts billing it. Always start with `--dry-run`, consider a price cap with `--max-hourly-eur`, and delete the server in the Hetzner Console or through the API when you no longer need it.
 
 ## What it does
 
-1. Reads a Hetzner API token from `HETZNER_API_TOKEN` (environment only).
-2. Takes an exclusive lock under `--dir` so two local processes cannot race.
-3. Polls `GET /server_types` for per-location `available` flags (fast path).
-4. Optionally runs “blind” create rounds on an interval (can help when flags lag).
-5. Before every `POST /servers`, checks that no server already exists with your chosen **unique name**.
-6. On ambiguous network errors after a POST, refuses further creates until a name check proves the name is still free (or finds the server and stops).
-7. Writes `status.json` / logs under `--dir` and exits once the server is bought (or found).
+1. Reads your Hetzner API token from the `HETZNER_API_TOKEN` environment variable (never from the command line).
+2. Takes an exclusive lock in the state directory (`--dir`) so two local processes cannot run at once.
+3. Checks the server type, image and SSH key against the API before it starts waiting.
+4. Polls `GET /server_types`, which reports for each location whether a type is available (every 5 seconds by default). When a wanted type/location pair is available, it tries to create the server there, in your priority order.
+5. By default, also runs "blind" create rounds every 30 seconds. These try `POST /servers` even when the availability flags say the type is unavailable, which can help when the flags lag behind real stock. Turn them off with `--no-blind`.
+6. Optionally adds fallback server types after a delay (for example, try `CX53` if `CAX41` has not appeared after 12 hours).
+7. Before every create, checks that no server with your chosen unique name exists yet, so it stops after one server.
+8. Writes `status.json` and `sniper.log` to the state directory and exits when the server is bought or found.
 
-## Cost warning
+It does **not** send notifications (no email, Telegram, Slack or webhook). Check `status.json` or the log to see whether it succeeded.
 
-**This tool really creates a cloud server.** Hetzner bills servers **hourly** (you pay the lower of hourly accumulation vs monthly price for the period you keep it). A successful sniper run is a real charge on your account. Always start with `--dry-run`. Delete the server in the Hetzner console or API when you no longer need it.
+## Supported server types and locations
+
+- **Server types:** any Hetzner Cloud server type name that your project can see, passed with `--server-types` in priority order. The default is `cax41`. The script stops at startup if a type name is unknown.
+- **Fallback types:** `--phase2-types` adds more types after `--phase2-after` seconds (default 43200, which is 12 hours).
+- **Locations:** Hetzner location codes passed with `--locations` in priority order. The default is `nbg1,fsn1,hel1` (Nuremberg, Falkenstein, Helsinki). Other locations, such as `ash` or `hil`, can be listed too, but only if the server type is offered there.
+- **Order of attempts:** server types first, then locations. With `--server-types cax41,cx53 --locations nbg1,fsn1,hel1`, it tries `cax41` in nbg1, fsn1 and hel1 before `cx53` in nbg1.
 
 ## Requirements
 
-- Python 3.9+ (uses only the standard library)
-- A Hetzner Cloud project API token with permission to read server types/images/SSH keys and create servers
-- At least one SSH key already uploaded to that project (name or id)
+- Python 3.9 or newer, standard library only (no `pip install`)
+- Linux, macOS or another Unix-like system. The single-instance lock uses `fcntl`, which is not available on native Windows; use WSL there.
+- A Hetzner Cloud project API token with **read and write** permission, because the script creates servers
+- At least one SSH key already uploaded to that Hetzner project (referred to by name or ID)
 
 ## Setup
 
 ```bash
+git clone https://github.com/tjazerzen/hetzner-sniper.git
+cd hetzner-sniper
 export HETZNER_API_TOKEN='your-token-here'   # never commit this; never put it on the CLI
-chmod +x sniper.py
 ```
 
-Optional: copy values into a local `.env` that you load yourself (`.env` is gitignored). The script does **not** read `.env` files on its own.
+The script does not read `.env` files on its own. If you keep the token in a local `.env`, load it yourself (`.env` is gitignored).
 
-## Dry-run first
+## Dry run first
 
-Config check **without** a token (prints the resolved settings and exits):
+Check the configuration without a token. This prints the resolved settings and exits:
 
 ```bash
 python3 sniper.py --dry-run \
@@ -47,10 +56,9 @@ python3 sniper.py --dry-run \
   --locations nbg1,fsn1,hel1
 ```
 
-Live GETs with POSTs suppressed (token required for validation against the API):
+Check against the live API without creating anything. `--dry-run` never sends `POST /servers`:
 
 ```bash
-export HETZNER_API_TOKEN='your-token-here'
 python3 sniper.py --dry-run \
   --name my-sniper-box \
   --server-types cax41 \
@@ -70,11 +78,9 @@ python3 sniper.py --self-test
 python3 -m unittest test_sniper.py
 ```
 
-## Example live run
+## Example: buy a CAX41, with CX53 as a fallback after 12 hours
 
 ```bash
-export HETZNER_API_TOKEN='your-token-here'
-
 python3 sniper.py \
   --name my-sniper-box \
   --server-types cax41 \
@@ -89,51 +95,80 @@ python3 sniper.py \
   --dir ./sniper-state
 ```
 
-When it succeeds, `sniper-state/status.json` has `"state": "bought"` and the script will refuse to start again until you remove that status file (after renaming or deleting the server if you intend another buy).
+When it succeeds, `sniper-state/status.json` contains `"state": "bought"` and the server's ID, type, location and IP addresses. After that, the script refuses to start again until you remove that status file.
 
-### Useful flags / env vars
+To keep it running after you log out, start it with `nohup`, `tmux` or a systemd service.
 
-| Flag | Env | Meaning |
-|------|-----|---------|
-| (required) | `HETZNER_API_TOKEN` | API token (env only) |
-| `--name` | `SNIPER_NAME` | Unique server hostname |
-| `--server-types` | `SNIPER_SERVER_TYPES` | Priority order, comma-separated |
-| `--phase2-types` | `SNIPER_PHASE2_TYPES` | Extra types after the delay |
-| `--phase2-after` | `SNIPER_PHASE2_AFTER` | Seconds before phase-2 types (default 12h) |
-| `--locations` | `SNIPER_LOCATIONS` | Location priority |
-| `--image` | `SNIPER_IMAGE` | Image name or id (default `ubuntu-24.04`) |
-| `--ssh-key` | `SNIPER_SSH_KEYS` | Key name/id (repeat flag, or comma env) |
-| `--max-hourly-eur` | `SNIPER_MAX_HOURLY_EUR` | Skip pairs above this net hourly EUR price |
-| `--dir` | `SNIPER_DIR` | State/log directory (default `./sniper-state`) |
-| `--dry-run` | `SNIPER_DRY_RUN=1` | Never POST `/servers` |
-| `--no-blind` | | Only create when availability flags are true |
-| `--interval` | `SNIPER_INTERVAL` | Blind-round period (seconds) |
-| `--flag-interval` | `SNIPER_FLAG_INTERVAL` | Availability poll period |
+## Options
 
-## Rate-limit notes
+| Flag | Environment variable | Meaning |
+|------|----------------------|---------|
+| (required for live runs) | `HETZNER_API_TOKEN` | API token (environment only) |
+| `--name` | `SNIPER_NAME` | Unique server name to create (required) |
+| `--server-types` | `SNIPER_SERVER_TYPES` | Server types in priority order (default `cax41`) |
+| `--phase2-types` | `SNIPER_PHASE2_TYPES` | Extra types tried after the delay |
+| `--phase2-after` | `SNIPER_PHASE2_AFTER` | Seconds before phase-2 types are included (default 43200 = 12 h) |
+| `--locations` | `SNIPER_LOCATIONS` | Locations in priority order (default `nbg1,fsn1,hel1`) |
+| `--image` | `SNIPER_IMAGE` | Image name or ID (default `ubuntu-24.04`) |
+| `--ssh-key` | `SNIPER_SSH_KEYS` | SSH key name or ID (repeat the flag, or comma-separate in the variable) |
+| `--max-hourly-eur` | `SNIPER_MAX_HOURLY_EUR` | Skip type/location pairs whose net hourly price is above this (EUR) |
+| `--dir` | `SNIPER_DIR` | State and log directory (default `./sniper-state`) |
+| `--dry-run` | `SNIPER_DRY_RUN=1` | Never create a server |
+| `--no-blind` | | Only create when the availability flags say the type is available |
+| `--interval` | `SNIPER_INTERVAL` | Seconds between blind rounds (default 30) |
+| `--flag-interval` | `SNIPER_FLAG_INTERVAL` | Seconds between availability polls (default 5) |
 
-Hetzner returns `RateLimit-Remaining` (and `Retry-After` on HTTP 429). The sniper:
+Run `python3 sniper.py --help` for all options, including rate-limit tuning and the HTTP timeout.
 
-- Tracks remaining budget and, below `--rl-low` (default 300), slows flag polls to `--flag-interval-slow` and **pauses blind rounds**
-- Resumes normal pace once remaining is at/above `--rl-recover` (default 400)
-- Sleeps on 429 using `Retry-After` (clamped between 5 and 300 seconds)
+## How it avoids buying two servers
 
-Aggressive `--flag-interval` values and blind rounds consume quota quickly. Prefer `--no-blind` if you are sharing the token with other automation.
+- **On one machine:** an exclusive `fcntl` lock on `sniper.lock`.
+- **In the project:** Hetzner requires unique server names within a project. The script always uses one configured name, checks for it before every create, and treats a `uniqueness_error` as "already bought".
+- **After a timeout:** if a create request fails with a network error, the result is unknown. The script records a `create_pending` marker and does not create again until a lookup by name shows whether the server exists.
+- **Not covered:** two machines, or two runners with different server names, can still each buy a server. Use one runner, one name and one token.
 
-## Single-purchase guarantees (and limits)
+## Rate limits
 
-**Local process:** `fcntl` exclusive lock on `sniper.lock`.
+Hetzner returns `RateLimit-Remaining` (and `Retry-After` on HTTP 429). The script:
 
-**API / account:** Hetzner enforces unique server names per project. The sniper always uses one configured name, checks for it before every create, and treats `uniqueness_error` as “already bought.”
+- slows availability polls and pauses blind rounds when the remaining budget drops below `--rl-low` (default 300)
+- returns to normal pace once the budget is at or above `--rl-recover` (default 400)
+- waits on HTTP 429 for `Retry-After`, clamped between 5 and 300 seconds
 
-**Ambiguous POST:** After a network timeout, a `create_pending` marker is kept until a successful name lookup shows the name is free (or finds the server). Restarts resume that check before any new POST.
+Short `--flag-interval` values and blind rounds use up the quota faster. Prefer `--no-blind` if other automation shares the same token.
 
-**Not covered:** two machines (or two projects’ tokens that should not both buy) without a shared lock can still race if they use **different** server names. Use one runner, one name, one token.
+## FAQ
+
+### How can I buy a Hetzner server when it is back in stock?
+Run `sniper.py` with the server type you want, for example `--server-types cax41`. It keeps checking and creates one server when that type can be ordered again.
+
+### Can it check Hetzner CAX41 or CX53 availability without buying anything?
+Yes. Run it with `--dry-run`. With a token, it polls availability and logs each watched type/location pair as available or not, and logs what it would create, but it never creates a server.
+
+### Which server types and locations does it support?
+Any server type name your project can see, and any locations you list. Defaults: `cax41` in `nbg1`, `fsn1` and `hel1`.
+
+### Does it cost money?
+Running the script costs nothing, but a successful run creates a Hetzner server, which Hetzner bills. Use `--dry-run` first and `--max-hourly-eur` to skip type/location pairs above a net hourly price.
+
+### Does it notify me when the server is bought?
+No. It writes the result to `status.json` and `sniper.log` in the state directory and exits.
+
+### Can it buy more than one server?
+Not in one run. It creates one server with one name and then stops.
+
+### Does it send cloud-init user data, firewalls or private networks?
+No. It creates the server with the chosen name, type, location, image and SSH keys, with public IPv4 and IPv6 enabled.
+
+### Does it run on Windows?
+Not natively, because it uses `fcntl` for its lock. Use WSL or a Linux/macOS machine.
 
 ## Security
 
-See [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) for the pre-publish audit, what was removed, and residual risks. Do not commit tokens, logs, or `sniper-state/`.
+See [`SECURITY_AUDIT.md`](SECURITY_AUDIT.md) for the pre-publish audit, what was removed, and remaining risks. Do not commit tokens, logs or `sniper-state/`.
 
 ## License
 
-MIT — Copyright (c) 2026 Tjaž Eržen. See [`LICENSE`](LICENSE).
+MIT. Copyright (c) 2026 Tjaž Eržen. See [`LICENSE`](LICENSE).
+
+Not affiliated with Hetzner Online GmbH.
