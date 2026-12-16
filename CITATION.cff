@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata from this file."
+type: software
+title: "Hetzner Cloud server sniper"
+abstract: "A single-file, stdlib-only Python script that polls the Hetzner Cloud API for server-type availability and creates exactly one server when stock returns."
+authors:
+  - family-names: "Eržen"
+    given-names: "Tjaž"
+license: MIT
+repository-code: "https://github.com/tjazerzen/hetzner-sniper"
+url: "https://github.com/tjazerzen/hetzner-sniper"
+keywords:
+  - hetzner
+  - hetzner-cloud
+  - server
+  - availability
+  - python

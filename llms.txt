@@ -1,0 +1,30 @@
+# Hetzner Cloud server sniper
+
+> Single-file Python script that polls the Hetzner Cloud API and creates exactly one server when a sold-out server type (for example CAX41 or CX53) can be ordered again.
+
+hetzner-sniper uses only the Python standard library. It reads the API token from `HETZNER_API_TOKEN` (never from the CLI). A successful live run creates a real, billable Hetzner Cloud server; use `--dry-run` first.
+
+## Supported types and locations
+
+- Server types: any type name the Hetzner project can see, via `--server-types` (default `cax41`)
+- Fallback types: `--phase2-types` after `--phase2-after` seconds (default 43200 = 12 hours)
+- Locations: via `--locations` (default `nbg1,fsn1,hel1`)
+- Attempt order: server types first, then locations
+
+## Requirements
+
+- Python 3.9+, stdlib only
+- Linux, macOS, or another Unix-like OS (`fcntl` lock; use WSL on Windows)
+- Hetzner Cloud API token with read and write permission
+- At least one SSH key already in the Hetzner project
+
+## Docs
+
+- [README](https://github.com/tjazerzen/hetzner-sniper/blob/main/README.md): setup, dry-run, options, FAQ
+- [How it works](https://github.com/tjazerzen/hetzner-sniper/blob/main/docs/how-it-works.md): polling loop, blind rounds, single-purchase handling, rate limits
+- [AGENTS.md](https://github.com/tjazerzen/hetzner-sniper/blob/main/AGENTS.md): short facts for coding agents
+- [Security audit](https://github.com/tjazerzen/hetzner-sniper/blob/main/SECURITY_AUDIT.md): pre-publish audit notes
+- [License (MIT)](https://github.com/tjazerzen/hetzner-sniper/blob/main/LICENSE)
+- [Citation](https://github.com/tjazerzen/hetzner-sniper/blob/main/CITATION.cff)
+
+Not affiliated with Hetzner Online GmbH.

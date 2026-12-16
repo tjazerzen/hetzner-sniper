@@ -20,6 +20,8 @@ It was first used to buy a sold-out `CAX41` when capacity came back (one purchas
 
 It does **not** send notifications (no email, Telegram, Slack or webhook). Check `status.json` or the log to see whether it succeeded.
 
+For the polling loop, blind rounds, single-purchase handling and rate limits in more detail, see [`docs/how-it-works.md`](docs/how-it-works.md).
+
 ## Supported server types and locations
 
 - **Server types:** any Hetzner Cloud server type name that your project can see, passed with `--server-types` in priority order. The default is `cax41`. The script stops at startup if a type name is unknown.
