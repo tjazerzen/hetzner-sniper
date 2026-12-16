@@ -1,3 +1,5 @@
+High level note: This is my agent's implementation of how I sniped for Hetzner cax 41 chip.
+
 # Hetzner Cloud server sniper
 
 A single-file, **stdlib-only** Python script that polls the [Hetzner Cloud API](https://docs.hetzner.cloud/) for server-type availability and creates **exactly one** server when stock returns.
